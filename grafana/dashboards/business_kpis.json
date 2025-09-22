@@ -1,0 +1,173 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "Trend Platform - Business KPIs",
+    "tags": ["trend", "business", "kpis", "growth"],
+    "timezone": "browser",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Users Registered (Total)",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "users_registered_total",
+            "format": "time_series",
+            "legendFormat": "Total Users"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 6,
+          "x": 0,
+          "y": 0
+        },
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "steps": [
+                {
+                  "color": "green",
+                  "value": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Users Registered (Hourly Rate)",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(users_registered_total[1h])",
+            "format": "time_series",
+            "legendFormat": "Registrations/hour"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Users per hour"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 18,
+          "x": 6,
+          "y": 0
+        }
+      },
+      {
+        "id": 3,
+        "title": "Content Upload Rate",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(content_uploaded_total[1h])",
+            "format": "time_series",
+            "legendFormat": "Uploads/hour"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Content uploads per hour"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 8
+        }
+      },
+      {
+        "id": 4,
+        "title": "Ad Revenue",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(ad_spend_total[1h])",
+            "format": "time_series",
+            "legendFormat": "Revenue/hour"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Revenue per hour ($)"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 8
+        }
+      },
+      {
+        "id": 5,
+        "title": "Content Moderation Rate",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(content_moderation_approved_total[5m])",
+            "format": "time_series",
+            "legendFormat": "Approved"
+          },
+          {
+            "expr": "rate(content_moderation_rejected_total[5m])",
+            "format": "time_series", 
+            "legendFormat": "Rejected"
+          },
+          {
+            "expr": "rate(content_moderation_pending_total[5m])",
+            "format": "time_series",
+            "legendFormat": "Pending Review"
+          }
+        ],
+        "yAxes": [
+          {
+            "label": "Content items per second"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 16
+        }
+      },
+      {
+        "id": 6,
+        "title": "Feed Generation Performance",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(feed_generated_total[5m])",
+            "format": "time_series",
+            "legendFormat": "Feeds Generated/sec"
+          },
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(feed_generation_duration_seconds_bucket[5m])) by (le))",
+            "format": "time_series",
+            "legendFormat": "P95 Generation Time"
+          }
+        ],
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 16
+        }
+      }
+    ],
+    "time": {
+      "from": "now-6h",
+      "to": "now"
+    },
+    "refresh": "1m"
+  }
+}

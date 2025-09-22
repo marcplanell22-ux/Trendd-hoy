@@ -1,0 +1,85 @@
+# Multi-stage build para moderation-service con AI models
+FROM python:3.11-slim as builder
+
+# Instalar dependencias del sistema
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    python3-dev \
+    git \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copiar requirements
+COPY moderation-service/requirements.txt .
+
+# Crear virtualenv e instalar dependencias
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Instalar PyTorch CPU-only para tamaño reducido
+RUN pip install --no-cache-dir --upgrade pip
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Pre-descargar modelos de Hugging Face para reducir cold start
+RUN python -c "
+from transformers import pipeline, AutoTokenizer, AutoModelForSequenceClassification
+import torch
+
+print('Downloading toxicity model...')
+pipeline('text-classification', model='unitary/toxic-bert', device=-1)
+
+print('Downloading hate speech model...')  
+pipeline('text-classification', model='martin-ha/toxic-comment-model', device=-1)
+
+print('Models downloaded successfully')
+"
+
+# ===== PRODUCTION STAGE =====
+FROM python:3.11-slim as production
+
+# Dependencias runtime mínimas
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r trend && useradd -r -g trend trend
+
+# Copiar virtualenv y modelos pre-descargados
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /root/.cache/huggingface /home/trend/.cache/huggingface
+
+ENV PATH="/opt/venv/bin:$PATH"
+ENV TRANSFORMERS_CACHE=/home/trend/.cache/huggingface
+
+WORKDIR /app
+
+# Copiar código de la aplicación
+COPY moderation-service/ .
+
+# Configurar permisos
+RUN mkdir -p /app/logs /tmp \
+    && chown -R trend:trend /app /tmp /home/trend
+
+USER trend
+
+# Variables de entorno
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
+ENV ENVIRONMENT=production
+ENV PORT=8083
+ENV USE_GPU=false
+ENV REJECT_THRESHOLD=0.9
+ENV REVIEW_THRESHOLD=0.6
+
+# Health check con timeout extendido (AI models)
+HEALTHCHECK --interval=60s --timeout=30s --start-period=120s --retries=3 \
+    CMD curl -f http://localhost:${PORT}/health || exit 1
+
+# Exponer puertos
+EXPOSE 8083 9090
+
+# Comando con optimización de memoria para PyTorch
+CMD ["python", "-m", "moderation_service.main"]

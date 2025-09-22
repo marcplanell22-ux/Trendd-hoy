@@ -1,0 +1,148 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trend-config
+  namespace: trend-production
+data:
+  # Application Configuration
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "INFO"
+  
+  # Kafka Configuration
+  KAFKA_BOOTSTRAP_SERVERS: "trend-kafka-cluster:9092"
+  KAFKA_CONSUMER_GROUP_PREFIX: "trend-prod"
+  
+  # Redis Configuration (será sobrescrito por secrets)
+  REDIS_HOST: "trend-redis-cluster.cache.amazonaws.com"
+  REDIS_PORT: "6379"
+  
+  # Feature Store Configuration
+  FEATURE_STORE_TTL_HOURS: "48"
+  ML_MODEL_REFRESH_INTERVAL: "24h"
+  
+  # Content Processing Configuration
+  VIDEO_PROCESSING_TIMEOUT: "300s"
+  MAX_CONCURRENT_UPLOADS: "100"
+  
+  # Ranking Service Configuration
+  RANKING_ALGORITHM_VERSION: "2.0_collaborative_filtering"
+  CANDIDATE_WINDOW_HOURS: "48"
+  ML_SCORE_WEIGHT: "0.7"
+  TRENDING_SCORE_WEIGHT: "0.3"
+  
+  # Moderation Configuration
+  AI_MODERATION_ENABLED: "true"
+  AUTO_APPROVE_THRESHOLD: "0.6"
+  AUTO_REJECT_THRESHOLD: "0.9"
+  
+  # Ad Service Configuration
+  TREND_TARGETING_ENABLED: "true"
+  AD_CREATIVE_MAX_SIZE_MB: "100"
+  
+  # Monitoring Configuration
+  METRICS_ENABLED: "true"
+  PROMETHEUS_PORT: "9090"
+  
+  # Performance Tuning
+  DATABASE_MAX_CONNECTIONS: "20"
+  REDIS_MAX_CONNECTIONS: "100"
+  
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: trend-monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      
+    rule_files:
+      - "trend_alerts.yml"
+      
+    scrape_configs:
+      # Microservices
+      - job_name: 'user-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-production]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: user-service
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+            
+      - job_name: 'content-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-production]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: content-service
+            
+      - job_name: 'ranking-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-production]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: ranking-service
+            
+      - job_name: 'moderation-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-production]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: moderation-service
+            
+      - job_name: 'ad-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-production]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: ad-service
+            
+      # Infrastructure
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: node
+            
+      - job_name: 'kube-state-metrics'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [kube-system]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            action: keep
+            regex: kube-state-metrics
+            
+    alerting:
+      alertmanagers:
+        - kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [trend-monitoring]
+          relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: alertmanager

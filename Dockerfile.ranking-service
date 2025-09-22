@@ -1,0 +1,64 @@
+# Multi-stage build para ranking-service optimizado para producción
+FROM python:3.11-slim as builder
+
+# Instalar dependencias de sistema para building
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Crear directorio de trabajo
+WORKDIR /app
+
+# Copiar requirements primero (para cache de Docker layers)
+COPY ranking-service/requirements.txt .
+
+# Instalar dependencias Python en virtualenv
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN pip install --no-cache-dir --upgrade pip
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ===== PRODUCTION STAGE =====
+FROM python:3.11-slim as production
+
+# Instalar solo dependencias runtime mínimas
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r trend && useradd -r -g trend trend
+
+# Copiar virtualenv desde builder stage
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Configurar directorio de trabajo
+WORKDIR /app
+
+# Copiar código de la aplicación
+COPY ranking-service/ .
+
+# Crear directorios necesarios
+RUN mkdir -p /app/models /app/logs /tmp \
+    && chown -R trend:trend /app /tmp
+
+# Configurar usuario no-root
+USER trend
+
+# Variables de entorno por defecto
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
+ENV ENVIRONMENT=production
+ENV PORT=8085
+ENV PROMETHEUS_PORT=9090
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:${PORT}/health || exit 1
+
+# Exponer puertos
+EXPOSE 8085 9090
+
+# Comando por defecto
+CMD ["python", "-m", "ranking_service.main"]

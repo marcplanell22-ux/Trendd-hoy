@@ -1,0 +1,145 @@
+# Monetization Service Configuration
+server:
+  port: 8089
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: monetization-service
+  
+  # Database Configuration
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:trend_db}
+    username: ${DB_USER:trend_user}
+    password: ${DB_PASSWORD:password}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      connection-timeout: 20000
+      maximum-pool-size: 20
+      minimum-idle: 5
+
+  # JPA Configuration
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    open-in-view: false
+
+  # Redis Configuration
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    database: ${REDIS_DB:3}
+    timeout: 2000ms
+    lettuce:
+      pool:
+        max-active: 20
+        max-idle: 8
+        min-idle: 2
+
+  # Kafka Configuration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: monetization-service
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+# Stripe Configuration
+stripe:
+  api-key: ${STRIPE_SECRET_KEY:sk_test_...}
+  webhook-secret: ${STRIPE_WEBHOOK_SECRET:whsec_...}
+  connect:
+    client-id: ${STRIPE_CONNECT_CLIENT_ID:ca_...}
+
+# Monetization Configuration
+monetization:
+  partner-program:
+    minimum-eligibility-score: 60.0
+    minimum-payout-amount: 50.00
+    revenue-share-rate: 0.05  # 5%
+    payout-schedule: "0 0 15 * * ?" # 15th of every month
+  
+  eligibility:
+    minimum-followers: 1000
+    minimum-monthly-views: 10000
+    minimum-engagement-rate: 0.03
+    
+# Actuator Configuration (Health Checks & Metrics)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+    metrics:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+# Logging Configuration
+logging:
+  level:
+    com.trend.monetization: INFO
+    org.springframework.security: DEBUG
+    org.springframework.web: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: /app/logs/monetization-service.log
+
+---
+# Development Profile
+spring:
+  config:
+    activate:
+      on-profile: development
+  
+  datasource:
+    url: jdbc:postgresql://localhost:5432/trend_db
+    username: trend_user
+    password: development_password
+  
+  jpa:
+    show-sql: true
+    hibernate:
+      ddl-auto: update
+
+stripe:
+  api-key: sk_test_51234567890abcdef...
+
+monetization:
+  partner-program:
+    minimum-eligibility-score: 30.0  # Lower threshold for development
+    minimum-payout-amount: 10.00
+
+---
+# Production Profile  
+spring:
+  config:
+    activate:
+      on-profile: production
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+
+logging:
+  level:
+    root: WARN
+    com.trend.monetization: INFO

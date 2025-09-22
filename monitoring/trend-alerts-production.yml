@@ -1,0 +1,295 @@
+groups:
+  - name: trend-platform-critical
+    interval: 30s
+    rules:
+      # ===== ALERTAS CRÍTICAS DE SISTEMA =====
+      
+      - alert: ServiceDown
+        expr: up{job=~".*-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "🚨 Service {{ $labels.service }} is DOWN"
+          description: "Service {{ $labels.service }} has been down for more than 1 minute"
+          runbook_url: "https://runbooks.trend.app/service-down"
+          revenue_impact: "high"
+
+      - alert: HighErrorRate
+        expr: (
+          sum(rate(http_requests_total{status=~"5.."}[5m])) by (service) /
+          sum(rate(http_requests_total[5m])) by (service)
+        ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "🔥 High error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} for service {{ $labels.service }}"
+          runbook_url: "https://runbooks.trend.app/high-error-rate"
+
+      - alert: ExtremeLatency
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (service, le)) > 5
+        for: 3m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "🐌 Extreme latency on {{ $labels.service }}"
+          description: "P99 latency is {{ $value }}s for service {{ $labels.service }}"
+          runbook_url: "https://runbooks.trend.app/high-latency"
+
+      # ===== ALERTAS CRÍTICAS DE NEGOCIO =====
+
+      - alert: ZeroContentUploads
+        expr: rate(content_uploaded_total[30m]) == 0
+        for: 15m
+        labels:
+          severity: critical
+          team: product
+        annotations:
+          summary: "🚫 No content uploads in 30 minutes"
+          description: "Content upload pipeline may be broken"
+          runbook_url: "https://runbooks.trend.app/content-pipeline"
+          revenue_impact: "critical"
+
+      - alert: ZeroUserRegistrations
+        expr: rate(users_registered_total[1h]) == 0
+        for: 30m
+        labels:
+          severity: critical
+          team: growth
+        annotations:
+          summary: "🚫 No user registrations in 1 hour"
+          description: "User registration pipeline may be broken"
+          runbook_url: "https://runbooks.trend.app/user-registration"
+          revenue_impact: "high"
+
+      - alert: AdRevenueDropped
+        expr: rate(ad_spend_total[1h]) < 100
+        for: 15m
+        labels:
+          severity: critical
+          team: revenue
+        annotations:
+          summary: "💸 Ad revenue critically low"
+          description: "Ad spend rate is below $100/hour"
+          runbook_url: "https://runbooks.trend.app/ad-revenue"
+          revenue_impact: "critical"
+
+      # ===== ALERTAS CRÍTICAS DE ML =====
+
+      - alert: MLTrainingFailed
+        expr: ml_training_status == 0
+        for: 5m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "🤖 ML training pipeline failed"
+          description: "ML model training has failed, recommendations may become stale"
+          runbook_url: "https://runbooks.trend.app/ml-training-failure"
+
+      - alert: RecommendationSystemDown
+        expr: absent(feed_generated_total)
+        for: 5m
+        labels:
+          severity: critical
+          team: ml
+        annotations:
+          summary: "🧠 Recommendation system not generating feeds"
+          description: "No feeds have been generated in the last 5 minutes"
+          runbook_url: "https://runbooks.trend.app/recommendation-system"
+          revenue_impact: "high"
+
+      # ===== ALERTAS CRÍTICAS DE MODERACIÓN =====
+
+      - alert: ModerationServiceDown
+        expr: up{job="moderation-service"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          team: safety
+        annotations:
+          summary: "🛡️  Content moderation is DOWN"
+          description: "Moderation service is down - unsafe content may reach users"
+          runbook_url: "https://runbooks.trend.app/moderation-down"
+          revenue_impact: "critical"
+
+      - alert: ModerationBacklog
+        expr: content_moderation_queue_size > 1000
+        for: 10m
+        labels:
+          severity: critical
+          team: safety
+        annotations:
+          summary: "📚 Large moderation backlog"
+          description: "{{ $value }} content items waiting for moderation"
+          runbook_url: "https://runbooks.trend.app/moderation-backlog"
+
+  - name: trend-platform-warnings
+    interval: 60s
+    rules:
+      # ===== ALERTAS DE WARNING =====
+
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (service, le)) > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "⏱️  High latency on {{ $labels.service }}"
+          description: "P95 latency is {{ $value }}s for service {{ $labels.service }}"
+
+      - alert: HighCPUUsage
+        expr: rate(container_cpu_usage_seconds_total[5m]) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "⚡ High CPU usage on {{ $labels.pod }}"
+          description: "CPU usage is {{ $value }}% for pod {{ $labels.pod }}"
+
+      - alert: HighMemoryUsage
+        expr: (container_memory_working_set_bytes / container_spec_memory_limit_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "💾 High memory usage on {{ $labels.pod }}"
+          description: "Memory usage is {{ $value }}% for pod {{ $labels.pod }}"
+
+      - alert: LowContentApprovalRate
+        expr: (
+          rate(content_moderation_approved_total[1h]) /
+          rate(content_moderation_total[1h])
+        ) < 0.70
+        for: 30m
+        labels:
+          severity: warning
+          team: safety
+        annotations:
+          summary: "📉 Low content approval rate"
+          description: "Only {{ $value | humanizePercentage }} of content is being approved"
+
+      - alert: MLModelAccuracyDrop
+        expr: ml_model_accuracy < 0.80
+        for: 15m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "📊 ML model accuracy dropped"
+          description: "Model accuracy is {{ $value | humanizePercentage }}, consider retraining"
+
+      # ===== ALERTAS DE NEGOCIO =====
+
+      - alert: LowUserEngagement
+        expr: rate(user_interactions_total[1h]) < 1000
+        for: 30m
+        labels:
+          severity: warning
+          team: product
+        annotations:
+          summary: "👥 User engagement is low"
+          description: "User interaction rate is {{ $value }}/hour"
+
+      - alert: AdCTRDropped
+        expr: (
+          rate(ad_clicks_total[6h]) /
+          rate(ad_impressions_total[6h])
+        ) < 0.015
+        for: 1h
+        labels:
+          severity: warning
+          team: revenue
+        annotations:
+          summary: "📈 Ad CTR dropped below 1.5%"
+          description: "Current CTR is {{ $value | humanizePercentage }}"
+          revenue_impact: "medium"
+
+  - name: trend-platform-infrastructure
+    interval: 60s
+    rules:
+      # ===== ALERTAS DE INFRAESTRUCTURA =====
+
+      - alert: KubernetesNodeNotReady
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "🔴 Kubernetes node {{ $labels.node }} not ready"
+          description: "Node {{ $labels.node }} has been not ready for more than 5 minutes"
+
+      - alert: KubernetesPodCrashLooping
+        expr: rate(kube_pod_container_status_restarts_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "🔄 Pod {{ $labels.pod }} is crash looping"
+          description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} is restarting frequently"
+
+      - alert: DatabaseHighConnections
+        expr: postgres_stat_database_numbackends / postgres_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "🗄️  Database connection usage high"
+          description: "Database connections at {{ $value | humanizePercentage }} of maximum"
+
+      - alert: RedisHighMemoryUsage
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "🔴 Redis memory usage high"
+          description: "Redis memory usage at {{ $value | humanizePercentage }}"
+
+  - name: trend-platform-business-kpis
+    interval: 300s  # Check every 5 minutes
+    rules:
+      # ===== KPIS DE NEGOCIO =====
+
+      - alert: DailyActiveUsersLow
+        expr: daily_active_users < 10000
+        for: 1h
+        labels:
+          severity: warning
+          team: growth
+        annotations:
+          summary: "👥 Daily active users below target"
+          description: "DAU is {{ $value }}, target is 10,000+"
+
+      - alert: RevenueTargetMissing
+        expr: sum(rate(ad_spend_total[24h])) * 24 < 10000
+        for: 4h
+        labels:
+          severity: warning
+          team: revenue
+        annotations:
+          summary: "💰 Daily revenue below target"
+          description: "Current daily revenue pace: ${{ $value }}, target: $10,000"
+          revenue_impact: "medium"
+
+      - alert: ContentQualityDeclining
+        expr: avg(content_quality_score) < 0.7
+        for: 2h
+        labels:
+          severity: warning
+          team: product
+        annotations:
+          summary: "📉 Content quality score declining"
+          description: "Average content quality is {{ $value }}, target is 0.7+"

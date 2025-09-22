@@ -1,0 +1,190 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-training-service
+  namespace: trend-production
+  labels:
+    app: ml-training-service
+    version: v2.0
+    tier: ml
+spec:
+  replicas: 1  # Solo una instancia para evitar conflictos de entrenamiento
+  strategy:
+    type: Recreate  # Para evitar múltiples instancias de entrenamiento
+  selector:
+    matchLabels:
+      app: ml-training-service
+  template:
+    metadata:
+      labels:
+        app: ml-training-service
+        version: v2.0
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8088"
+    spec:
+      # Usar nodes con GPU para training (si están disponibles)
+      nodeSelector:
+        nodeType: ml-training
+      tolerations:
+      - key: "ml-training"
+        operator: "Equal"
+        value: "true"
+        effect: "NoSchedule"
+      
+      imagePullSecrets:
+        - name: regcred
+      containers:
+      - name: ml-training-service
+        image: ghcr.io/trend-platform/ml-training-service:latest
+        ports:
+        - containerPort: 8088
+          name: http
+        - containerPort: 9090
+          name: metrics
+        env:
+        - name: ENVIRONMENT
+          value: "production"
+        - name: PORT
+          value: "8088"
+        - name: EMBEDDING_DIM
+          value: "64"
+        - name: MIN_INTERACTIONS
+          value: "5"
+        - name: TRAINING_SCHEDULE
+          value: "0 2 * * *"  # 2 AM daily
+        - name: USE_GPU
+          value: "true"
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: DB_HOST
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: DB_PASSWORD
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: REDIS_HOST
+        - name: ML_DATASETS_BUCKET
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: ML_DATASETS_BUCKET
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: trend-secrets
+              key: AWS_SECRET_ACCESS_KEY
+        envFrom:
+        - configMapRef:
+            name: trend-config
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2000m"
+            nvidia.com/gpu: "0"  # Request GPU if available
+          limits:
+            memory: "8Gi"
+            cpu: "4000m"
+            nvidia.com/gpu: "1"  # Limit to 1 GPU
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8088
+          initialDelaySeconds: 120  # ML models take time to load
+          periodSeconds: 60
+          timeoutSeconds: 30
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8088
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 15
+          failureThreshold: 5
+        volumeMounts:
+        - name: model-storage
+          mountPath: /models
+        - name: tmp-volume
+          mountPath: /tmp
+      volumes:
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: ml-models-pvc
+      - name: tmp-volume
+        emptyDir:
+          sizeLimit: 10Gi
+---
+# Persistent Volume para modelos ML
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ml-models-pvc
+  namespace: trend-production
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+  storageClassName: gp3  # AWS EBS GP3 for better performance
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-training-service
+  namespace: trend-production
+  labels:
+    app: ml-training-service
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9090"
+    prometheus.io/path: "/metrics"
+spec:
+  selector:
+    app: ml-training-service
+  ports:
+  - name: http
+    port: 8088
+    targetPort: 8088
+  - name: metrics
+    port: 9090
+    targetPort: 9090
+  type: ClusterIP
+---
+# CronJob para training programado (backup del scheduler interno)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ml-training-trigger
+  namespace: trend-production
+spec:
+  schedule: "0 2 * * *"  # 2 AM UTC daily
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: training-trigger
+            image: curlimages/curl:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              curl -X POST "http://ml-training-service:8088/api/v1/training/trigger" \
+                -H "Content-Type: application/json" \
+                -d '{"force_retrain": true, "trigger_source": "cron"}'
+          activeDeadlineSeconds: 3600  # 1 hour timeout

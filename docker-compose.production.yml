@@ -1,0 +1,396 @@
+version: '3.8'
+
+# Docker Compose para ambiente de producción local
+# Para testing antes de deploy a Kubernetes
+
+services:
+  # ===== LOAD BALANCER =====
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - api-gateway
+    networks:
+      - trend-frontend
+    restart: unless-stopped
+
+  # ===== API GATEWAY =====
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    environment:
+      - ENVIRONMENT=production
+      - USER_SERVICE_URL=http://user-service:8081
+      - CONTENT_SERVICE_URL=http://content-service:8082
+      - RANKING_SERVICE_URL=http://ranking-service:8085
+      - MODERATION_SERVICE_URL=http://moderation-service:8083
+      - AD_SERVICE_URL=http://ad-service:8084
+      - SEARCH_SERVICE_URL=http://search-service:8086
+      - NOTIFICATION_SERVICE_URL=http://notification-service:8087
+      - ML_TRAINING_SERVICE_URL=http://ml-training-service:8088
+    networks:
+      - trend-frontend
+      - trend-backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ===== MICROSERVICIOS =====
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8081
+      - DB_HOST=postgres
+      - DB_NAME=trend_db
+      - DB_USER=trend_user
+      - DB_PASSWORD=secure_password_123
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    deploy:
+      replicas: 3
+
+  content-service:
+    build:
+      context: ./content-service
+      dockerfile: Dockerfile
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8082
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - MEDIA_STORAGE_BUCKET=trend-media-local
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_ENDPOINT_URL=http://minio:9000
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - minio
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+
+  ranking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.ranking-service
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8085
+      - ALGORITHM_VERSION=2.0_collaborative_filtering
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - EMBEDDING_DIM=64
+      - ML_MODEL_REFRESH_INTERVAL=24h
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - ml-training-service
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    deploy:
+      replicas: 4  # El servicio más crítico
+
+  moderation-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.moderation-service
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8083
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - USE_GPU=false
+      - REJECT_THRESHOLD=0.9
+      - REVIEW_THRESHOLD=0.6
+      - HUGGINGFACE_CACHE_DIR=/models/cache
+    volumes:
+      - ./models/cache:/models/cache
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+
+  ad-service:
+    build:
+      context: ./ad-service
+      dockerfile: Dockerfile
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8084
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - CREATIVES_BUCKET=trend-ad-creatives-local
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_ENDPOINT_URL=http://minio:9000
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - minio
+    networks:
+      - trend-backend
+    restart: unless-stopped
+
+  ml-training-service:
+    build:
+      context: ./ml-training-service
+      dockerfile: Dockerfile
+    environment:
+      - ENVIRONMENT=production
+      - PORT=8088
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - ML_DATASETS_BUCKET=trend-ml-datasets-local
+      - EMBEDDING_DIM=64
+      - TRAINING_SCHEDULE=0 2 * * *
+    volumes:
+      - ./models:/app/models
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - minio
+    networks:
+      - trend-backend
+    restart: unless-stopped
+
+  # ===== INFRAESTRUCTURA =====
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: trend_db
+      POSTGRES_USER: trend_user
+      POSTGRES_PASSWORD: secure_password_123
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./supabase/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trend_user -d trend_db"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - trend-backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # Kafka para eventos
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    depends_on:
+      - zookeeper
+    networks:
+      - trend-backend
+    restart: unless-stopped
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - trend-backend
+    restart: unless-stopped
+
+  # MinIO como S3-compatible storage local
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    networks:
+      - trend-backend
+    restart: unless-stopped
+
+  # ===== MONITORING STACK =====
+  prometheus:
+    image: prom/prometheus:latest
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+      - '--web.external-url=http://localhost:9090'
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./trend_alerts.yml:/etc/prometheus/trend_alerts.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - trend-monitoring
+      - trend-backend
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=trend2024
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-piechart-panel
+      - GF_SERVER_DOMAIN=localhost
+      - GF_SERVER_ROOT_URL=http://localhost:3001
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - trend-monitoring
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml
+      - alertmanager_data:/alertmanager
+    ports:
+      - "9093:9093"
+    networks:
+      - trend-monitoring
+    restart: unless-stopped
+
+  # ===== LOGGING STACK =====
+  elasticsearch:
+    image: elasticsearch:8.11.0
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms2g -Xmx2g
+      - xpack.security.enabled=false
+      - xpack.monitoring.collection.enabled=true
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    networks:
+      - trend-logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  kibana:
+    image: kibana:8.11.0
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - SERVER_NAME=kibana.trend.local
+    depends_on:
+      - elasticsearch
+    ports:
+      - "5601:5601"
+    networks:
+      - trend-logging
+    restart: unless-stopped
+
+  # Log shipping con Fluent Bit (más ligero que Fluentd)
+  fluent-bit:
+    image: fluent/fluent-bit:latest
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/log:/var/log:ro
+      - ./fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf
+    depends_on:
+      - elasticsearch
+    networks:
+      - trend-logging
+    restart: unless-stopped
+
+# ===== NETWORKS =====
+networks:
+  trend-frontend:
+    driver: bridge
+  trend-backend:
+    driver: bridge
+  trend-monitoring:
+    driver: bridge
+  trend-logging:
+    driver: bridge
+
+# ===== VOLUMES =====
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  alertmanager_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
