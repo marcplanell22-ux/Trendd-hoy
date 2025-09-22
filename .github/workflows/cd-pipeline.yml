@@ -57,7 +57,9 @@ jobs:
     - name: Build and Push Docker Image
       uses: docker/build-push-action@v5
       with:
-        context: ./${{ matrix.service }}
+        # ✨ CORRECCIÓN CLAVE AQUÍ ✨
+        # Asumimos que todos los servicios están en una carpeta `services/`
+        context: ./services/${{ matrix.service }}
         platforms: linux/amd64,linux/arm64
         push: true
         tags: ${{ steps.meta.outputs.tags }}
@@ -67,15 +69,17 @@ jobs:
         
     - name: Run Tests
       run: |
-        if [ -f "./${{ matrix.service }}/pytest.ini" ]; then
+        SERVICE_PATH="./services/${{ matrix.service }}" # ✨ CORRECCIÓN CLAVE AQUÍ ✨
+
+        if [ -f "${SERVICE_PATH}/pytest.ini" ]; then
           echo "Running Python tests for ${{ matrix.service }}"
-          cd ./${{ matrix.service }}
+          cd ${SERVICE_PATH}
           pip install -r requirements.txt
           pip install pytest pytest-asyncio
           pytest tests/ -v
-        elif [ -f "./${{ matrix.service }}/go.mod" ]; then
+        elif [ -f "${SERVICE_PATH}/go.mod" ]; then
           echo "Running Go tests for ${{ matrix.service }}"
-          cd ./${{ matrix.service }}
+          cd ${SERVICE_PATH}
           go test ./... -v
         else
           echo "No tests found for ${{ matrix.service }}"
@@ -115,14 +119,12 @@ jobs:
         cd k8s/staging
         
         # Reemplazar image tags con el SHA del commit
+        COMMIT_SHA_SHORT=$(git rev-parse --short ${{ github.sha }})
         for service in user-service content-service ranking-service moderation-service ad-service search-service notification-service ml-training-service; do
-          sed -i "s|image: .*/$service:.*|image: ${{ env.REGISTRY }}/${{ github.repository }}/$service:${{ github.sha }}|g" $service.yaml
+          sed -i "s|image: .*/$service:.*|image: ${{ env.REGISTRY }}/${{ github.repository }}/$service:main-${COMMIT_SHA_SHORT}|g" $service.yaml
         done
         
         # Aplicar manifests
-        kubectl apply -f namespace.yaml
-        kubectl apply -f configmap.yaml
-        kubectl apply -f secrets.yaml
         kubectl apply -f .
         
         echo "✅ Deployment to staging completed"
@@ -220,7 +222,7 @@ jobs:
     steps:
     - name: Manual Approval Checkpoint
       run: |
-        echo "🛡️  PRODUCTION DEPLOYMENT APPROVAL REQUIRED"
+        echo "🛡️ PRODUCTION DEPLOYMENT APPROVAL REQUIRED"
         echo "All staging tests passed. Waiting for manual approval..."
         echo "Review staging environment: https://staging.trend.app"
         echo "Review monitoring: https://grafana.trend.app"
@@ -263,20 +265,12 @@ jobs:
         done
         
         # Blue-Green deployment strategy
-        kubectl apply -f namespace.yaml
-        kubectl apply -f configmap-production.yaml
-        kubectl apply -f secrets-production.yaml
+        kubectl apply -f .
         
-        # Deploy new version (Green)
+        # Wait for rollout
         for service in user-service content-service ranking-service moderation-service ad-service search-service notification-service ml-training-service; do
           echo "Deploying $service to production..."
-          kubectl apply -f $service.yaml -n trend-production
-          
-          # Wait for rollout
           kubectl rollout status deployment/$service -n trend-production --timeout=900s
-          
-          # Health check
-          kubectl get pods -n trend-production -l app=$service
         done
         
         echo "✅ Production deployment completed"
@@ -346,3 +340,5 @@ jobs:
           🚨 EMERGENCY ROLLBACK EXECUTED
           Production deployment failed and was automatically rolled back
           Immediate investigation required!
+
+
